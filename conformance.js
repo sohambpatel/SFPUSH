@@ -1,0 +1,25 @@
+'use strict';
+const { Emulator, DAY } = require('./emulator'); const { Wrapper, Channel, enc } = require('./wrapper');
+const out = []; const mk = pol => { const sf = new Emulator(); const ch = new Channel(sf, 0, Math.random); return { sf, w: new Wrapper(sf, ch, pol || 'P0') }; };
+const A = (o = {}) => ({ id: 1, user: 'E1', type: 'T1', s: 100, exp: 114, act: null, key: null, ...o });
+const T = (id, group, name, fn) => { let ok = false, note = ''; try { [ok, note] = fn(); } catch (e) { note = 'EXC ' + e.message; } out.push({ id, group, name, ok, note }); };
+T('T01','Create','Keyless upsert creates one row and returns its key',()=>{const{sf,w}=mk();const a=A();const r=w.push(a);return[r.ok&&sf.rows.size===1&&!!a.key,a.key]});
+T('T02','Update','Extend return date on same key',()=>{const{sf,w}=mk();const a=A();w.push(a);a.exp=119;const r=w.push(a);return[r.ok&&sf.rows.size===1&&sf.rows.get(a.key).e===118,'']});
+T('T03','Update','Shorten return date on same key',()=>{const{sf,w}=mk();const a=A();w.push(a);a.exp=107;const r=w.push(a);return[r.ok&&sf.rows.get(a.key).e===106,'']});
+T('T04','Update','Close with actual return date',()=>{const{sf,w}=mk();const a=A();w.push(a);a.act=110;const r=w.push(a);const x=sf.rows.get(a.key);return[r.ok&&x.e===109&&x.act===110,'']});
+T('T05','Update','Update into a neighbour is rejected, stored row unchanged',()=>{const{sf,w}=mk();const a=A();w.push(a);w.push(A({id:2,s:120,exp:130}));a.exp=125;const r=w.push(a);return[!!r.rejected&&sf.rows.get(a.key).e===113,r.message]});
+T('T06','Delete','Delete by key removes the row',()=>{const{sf,w}=mk();const a=A();w.push(a);const r=w.del(a);return[r.ok&&sf.rows.size===0,'']});
+T('T07','Delete','Repeated delete is a success for the caller',()=>{const{sf,w}=mk();const a=A();w.push(a);w.del(a);return[w.del(a).ok,'404 mapped to success']});
+T('T08','Overlap','Same employee, different claim, partial overlap',()=>{const{sf,w}=mk();w.push(A());const r=w.push(A({id:2,s:110,exp:125}));return[!!r.rejected&&sf.rows.size===1,r.message]});
+T('T09','Overlap','Same claim, full overlap',()=>{const{sf,w}=mk();w.push(A());const r=w.push(A({id:2,s:102,exp:105}));return[!!r.rejected&&sf.rows.size===1,r.message]});
+T('T10','Overlap','Back-to-back absences accepted',()=>{const{sf,w}=mk();w.push(A());const r=w.push(A({id:2,s:114,exp:120}));return[r.ok&&sf.rows.size===2,'']});
+T('T11','Overlap','Same dates, different employee accepted',()=>{const{sf,w}=mk();w.push(A());return[w.push(A({id:2,user:'E2'})).ok,'']});
+T('T12','Validation','Missing start date surfaced as item error',()=>{const{w}=mk();const r=w.push(A({s:null}));return[!!r.rejected&&/startDate/.test(r.message),r.message]});
+T('T13','Validation','endDate = actual return date (literal mapping) rejected',()=>{const{sf,w}=mk();const p=w.payload(A({act:110}));p.endDate=enc(110);const r=sf.upsert(w.token(),p);return[r.http===400,r.body.d[0].message]});
+T('T14','Identity','Edit without key rejected against own row',()=>{const{sf,w}=mk();const a=A();w.push(a);a.key=null;a.exp=119;const r=w.push(a);return[!!r.rejected,r.message]});
+T('T15','Identity','Caller key: resend creates no second row',()=>{const{sf,w}=mk('P3');const a=A();w.push(a);a.key=null;const r=w.push(a);return[r.ok&&sf.rows.size===1,'']});
+T('T16','Pull','Read returns the stored row for the employee',()=>{const{w}=mk();const a=A();w.push(a);const m=w.find(a);return[m&&m.key===a.key&&m.exp===114,'']});
+T('T17','Session','Token reused until expiry, then renewed',()=>{const{sf,w}=mk();w.push(A());w.push(A({id:2,user:'E2'}));const c1=sf.calls.token;sf.now=2000;w.push(A({id:3,user:'E3'}));return[c1===1&&sf.calls.token===2,'']});
+T('T18','Session','Revoked token triggers one re-authentication',()=>{const{sf,w}=mk();w.push(A());sf.tokens.clear();const r=w.push(A({id:2,user:'E2'}));return[r.ok&&sf.calls.token===2,'']});
+module.exports = out;
+if (require.main === module) { console.table(out); console.log(out.filter(x=>x.ok).length + '/' + out.length); }
